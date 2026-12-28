@@ -582,6 +582,7 @@ def build_payload(refresh=False, retry_unknown=False):
         else:
             cc = resolve_country_from_geo(info.get("country", "XX"), info.get("address", ""))
             state = normalize_state(cc, info.get("state", "N/A"))
+            city = ""
             address = info.get("address", "")
             geoloc = info.get("geoloc")
 
@@ -591,7 +592,7 @@ def build_payload(refresh=False, retry_unknown=False):
         first_seen = stats_known.get(cidr) or info.get("updated") or 0
         items.append({
             "ip": ip, "cidr": cidr, "host_count": host_count,
-            "country": cc, "state": state, "address": address,
+            "country": cc, "state": state, "city": city, "address": address,
             "region": region, "org": org, "lat": lat, "lon": lon,
             "first_seen": int(first_seen) if first_seen else 0,
         })

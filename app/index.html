@@ -27,6 +27,9 @@
     details.admin .admin-body { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     #map { height: 440px; border-radius: 12px; border: 1px solid var(--border); overflow: hidden; }
     .count-pin { display: flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; font-size: 11px; border: 2px solid #fff; box-shadow: 0 2px 6px rgba(15,23,42,.35); }
+    .country-row { cursor: pointer; }
+    .country-row:hover, .country-row.selected { background: #eff6ff; }
+    .drilldown { margin-top: 12px; }
     .table-wrap { overflow-x: auto; max-height: 520px; }
     table { width: 100%; border-collapse: collapse; margin-top: 6px; }
     th, td { border-bottom: 1px solid var(--border); padding: 7px 9px; text-align: left; font-size: 13px; vertical-align: top; }
@@ -73,12 +76,25 @@
 
     <div id="map"></div>
 
+    <div class="card drilldown" id="countryDetails" hidden>
+      <div class="toolbar" style="justify-content: space-between;">
+        <h3 id="countryDetailsTitle" style="margin: 0;">Detail du pays</h3>
+        <button class="mini" onclick="clearCountrySelection()">Voir tous les pays</button>
+      </div>
+      <div class="table-wrap" style="max-height:300px;">
+        <table>
+          <thead><tr><th>Region</th><th>Etat / province</th><th>Ville</th><th>Hits</th><th>IP couvertes</th></tr></thead>
+          <tbody id="countryDetailsBody"></tbody>
+        </table>
+      </div>
+    </div>
+
     <div class="grid">
       <div class="card">
-        <h3>Somme par pays</h3>
+        <h3>Hits par pays — cliquer pour le detail</h3>
         <div class="table-wrap" style="max-height:260px;">
           <table>
-            <thead><tr><th>Pays</th><th>Region</th><th>Entrees</th><th>IP couvertes</th></tr></thead>
+            <thead><tr><th>Pays</th><th>Region</th><th>Hits</th><th>IP couvertes</th></tr></thead>
             <tbody id="byCountry"></tbody>
           </table>
         </div>
@@ -141,7 +157,7 @@
       <div class="toolbar" style="justify-content: space-between; margin-bottom: 8px;">
         <div class="toolbar">
           <strong>Detail des entrees</strong>
-          <select id="countryFilter" onchange="renderItems()">
+          <select id="countryFilter" onchange="selectCountry(this.value)">
             <option value="">Tous les pays</option>
           </select>
           <button id="sort-country" onclick="setSort('country')">Tri: Pays</button>
@@ -183,6 +199,13 @@
     let sortKey = "country";
     let sortDir = 1;
     let searchQuery = "";
+    let selectedCountry = "";
+
+    function escapeHtml(value) {
+      return String(value ?? "").replace(/[&<>"']/g, char => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      })[char]);
+    }
 
     function ipTuple(cidr) {
       const [ip, prefix = "32"] = String(cidr).split("/");
@@ -280,20 +303,69 @@ function setSort(key) {
       const sel = document.getElementById("countryFilter");
       const prev = sel.value;
       const opts = ['<option value="">Tous les pays</option>'].concat(
-        (byCountry || []).map(r => `<option value="${r.country}">${r.country} (${r.count})</option>`)
+        (byCountry || []).map(r => `<option value="${escapeHtml(r.country)}">${escapeHtml(r.country)} (${r.count})</option>`)
       );
       sel.innerHTML = opts.join("");
       if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
     }
 
+    function selectCountry(country) {
+      selectedCountry = country || "";
+      document.getElementById("countryFilter").value = selectedCountry;
+      renderCountryDetails();
+      renderItems();
+      renderSummaries(currentData);
+    }
+
+    function clearCountrySelection() {
+      selectCountry("");
+    }
+
+    function renderCountryDetails() {
+      const panel = document.getElementById("countryDetails");
+      const body = document.getElementById("countryDetailsBody");
+      if (!selectedCountry) {
+        panel.hidden = true;
+        return;
+      }
+
+      const country = (currentData.by_country || []).find(row => row.country === selectedCountry);
+      const groups = new Map();
+      for (const item of currentData.items || []) {
+        if (item.country !== selectedCountry) continue;
+        const region = item.region || "Inconnue";
+        const state = item.state || "N/A";
+        const city = item.city || "Ville inconnue";
+        const key = JSON.stringify([region, state, city]);
+        const row = groups.get(key) || { region, state, city, count: 0, addresses: 0 };
+        row.count += 1;
+        row.addresses += Number(item.host_count || 1);
+        groups.set(key, row);
+      }
+      const rows = [...groups.values()].sort((a, b) =>
+        b.count - a.count || a.state.localeCompare(b.state, "fr") || a.city.localeCompare(b.city, "fr")
+      );
+      document.getElementById("countryDetailsTitle").textContent =
+        `${selectedCountry} — ${country ? country.count : rows.reduce((sum, row) => sum + row.count, 0)} hits`;
+      body.innerHTML = rows.length ? rows.map(row =>
+        `<tr><td>${escapeHtml(row.region)}</td><td>${escapeHtml(row.state)}</td><td>${escapeHtml(row.city)}</td><td>${row.count}</td><td>${row.addresses}</td></tr>`
+      ).join("") : '<tr><td colspan="5">Aucun detail de localisation disponible.</td></tr>';
+      panel.hidden = false;
+    }
+
     function renderSummaries(data) {
       document.getElementById("byCountry").innerHTML = (data.by_country || []).map(r =>
-        `<tr><td>${r.country}</td><td>${r.region || ""}</td><td>${r.count}</td><td>${r.addresses ?? r.count}</td></tr>`
+        `<tr class="country-row${r.country === selectedCountry ? " selected" : ""}" data-country="${escapeHtml(r.country)}"><td>${escapeHtml(r.country)}</td><td>${escapeHtml(r.region || "")}</td><td>${r.count}</td><td>${r.addresses ?? r.count}</td></tr>`
       ).join("");
       document.getElementById("byRegion").innerHTML = (data.by_region || []).map(r =>
-        `<tr><td>${r.region || ""}</td><td>${r.count}</td><td>${r.addresses ?? r.count}</td></tr>`
+        `<tr><td>${escapeHtml(r.region || "")}</td><td>${r.count}</td><td>${r.addresses ?? r.count}</td></tr>`
       ).join("");
     }
+
+    document.getElementById("byCountry").addEventListener("click", event => {
+      const row = event.target.closest("tr[data-country]");
+      if (row) selectCountry(row.dataset.country);
+    });
 
     function renderItems() {
       const ccFilter = document.getElementById("countryFilter").value;
@@ -317,10 +389,10 @@ function setSort(key) {
         const target = encodeURIComponent(i.cidr || i.ip);
         return `<tr>
           <td>${i.cidr || i.ip}</td>
-          <td>${i.country || "XX"}</td>
-          <td>${i.state || "N/A"}</td>
-          <td>${i.address || "-"}</td>
-          <td>${i.org || ""}</td>
+          <td>${escapeHtml(i.country || "XX")}</td>
+          <td>${escapeHtml(i.state || "N/A")}</td>
+          <td>${escapeHtml(i.address || "-")}</td>
+          <td>${escapeHtml(i.org || "")}</td>
           <td title="${i.first_seen || 0}">${formatSeen(i.first_seen)}</td>
           <td class="actions">
             <button class="mini" onclick="runDiag('rdap','${target}')">RDAP</button>
@@ -381,22 +453,51 @@ function setSort(key) {
         ? `Scan: ${scan.done}/${scan.total} (${scan.current_ip || ""})`
         : "Scan: inactif";
 
+      if (selectedCountry && !(data.by_country || []).some(row => row.country === selectedCountry)) {
+        selectedCountry = "";
+      }
       layer.clearLayers();
-      for (const m of (data.markers || [])) {
-        if (m.lat === 0 && m.lon === 0) continue;
-        const size = Math.min(44, Math.max(24, 18 + Math.sqrt(m.count) * 3));
+      const countries = new Map();
+      for (const item of data.items || []) {
+        if (item.lat === 0 && item.lon === 0) continue;
+        const country = countries.get(item.country) || {
+          country: item.country, count: 0, addresses: 0, lat: 0, lon: 0, locations: 0
+        };
+        country.count += 1;
+        country.addresses += Number(item.host_count || 1);
+        country.lat += Number(item.lat || 0);
+        country.lon += Number(item.lon || 0);
+        country.locations += 1;
+        countries.set(item.country, country);
+      }
+      for (const m of countries.values()) {
+        m.lat /= m.locations;
+        m.lon /= m.locations;
+        const size = Math.min(48, Math.max(26, 22 + Math.sqrt(m.count) * 3));
         const icon = L.divIcon({
           className: "",
           html: `<div class="count-pin" style="width:${size}px;height:${size}px;">${m.count}</div>`,
           iconSize: [size, size],
           iconAnchor: [size / 2, size / 2],
         });
+        const popup = document.createElement("div");
+        const heading = document.createElement("strong");
+        heading.textContent = `${m.country} — ${m.count} hits`;
+        const count = document.createElement("div");
+        count.textContent = `${m.addresses} IP couvertes`;
+        const button = document.createElement("button");
+        button.className = "mini";
+        button.textContent = "Voir le detail par region / ville";
+        button.addEventListener("click", () => selectCountry(m.country));
+        popup.append(heading, count, button);
         L.marker([m.lat, m.lon], { icon })
-          .bindPopup(`<b>${m.country} / ${m.state || "N/A"}</b> (${m.region})<br>${m.count} entrees (${m.addresses} IP)<br>${m.address || ""}<br>${(m.orgs || [m.org]).join(", ")}`)
+          .on("click", () => selectCountry(m.country))
+          .bindPopup(popup)
           .addTo(layer);
       }
       populateCountrySelect(data.by_country);
       renderSummaries(data);
+      renderCountryDetails();
       renderItems();
     }
 
