@@ -158,12 +158,17 @@ def resolve_country_from_geo(cc, address):
     return cc or "XX"
 
 
-def resolve_city_coords(address):
+def resolve_city_name(address):
     addr_u = (address or "").upper()
-    for city, coords in CITY_COORDS.items():
+    for city in CITY_COORDS:
         if re.search(rf"\b{re.escape(city)}\b", addr_u):
-            return coords
+            return city.title()
     return None
+
+
+def resolve_city_coords(address):
+    city = resolve_city_name(address)
+    return CITY_COORDS.get(city.upper()) if city else None
 
 
 def coords_for_location(cc, state, address, geoloc, key_seed):
@@ -582,7 +587,7 @@ def build_payload(refresh=False, retry_unknown=False):
         else:
             cc = resolve_country_from_geo(info.get("country", "XX"), info.get("address", ""))
             state = normalize_state(cc, info.get("state", "N/A"))
-            city = ""
+            city = resolve_city_name(info.get("address", "")) or ""
             address = info.get("address", "")
             geoloc = info.get("geoloc")
 

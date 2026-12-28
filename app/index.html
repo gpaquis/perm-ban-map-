@@ -79,7 +79,10 @@
     <div class="card drilldown" id="countryDetails" hidden>
       <div class="toolbar" style="justify-content: space-between;">
         <h3 id="countryDetailsTitle" style="margin: 0;">Detail du pays</h3>
-        <button class="mini" onclick="clearCountrySelection()">Voir tous les pays</button>
+        <div class="toolbar">
+          <button class="mini" onclick="zoomSelectedCountry()">Voir les localisations sur la carte</button>
+          <button class="mini" onclick="clearCountrySelection()">Voir tous les pays</button>
+        </div>
       </div>
       <div class="table-wrap" style="max-height:300px;">
         <table>
@@ -200,6 +203,9 @@
     let sortDir = 1;
     let searchQuery = "";
     let selectedCountry = "";
+    let countryMapData = [];
+    let locationMapData = [];
+    const LOCATION_ZOOM = 4;
 
     function escapeHtml(value) {
       return String(value ?? "").replace(/[&<>"']/g, char => ({
@@ -309,12 +315,15 @@ function setSort(key) {
       if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
     }
 
-    function selectCountry(country) {
+    function selectCountry(country, scrollToDetails = true) {
       selectedCountry = country || "";
       document.getElementById("countryFilter").value = selectedCountry;
       renderCountryDetails();
       renderItems();
       renderSummaries(currentData);
+      if (selectedCountry && scrollToDetails) {
+        document.getElementById("countryDetails").scrollIntoView({ behavior: "smooth", block: "start" });
+      }
     }
 
     function clearCountrySelection() {
@@ -437,6 +446,113 @@ function setSort(key) {
       }
     }
 
+    function buildMapMarkerData(items) {
+      const countries = new Map();
+      const locations = new Map();
+      for (const item of items) {
+        const lat = Number(item.lat);
+        const lon = Number(item.lon);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0)) continue;
+
+        const country = countries.get(item.country) || {
+          country: item.country, count: 0, addresses: 0, lat: 0, lon: 0, points: 0
+        };
+        country.count += 1;
+        country.addresses += Number(item.host_count || 1);
+        country.lat += lat;
+        country.lon += lon;
+        country.points += 1;
+        countries.set(item.country, country);
+
+        const state = item.state || "N/A";
+        const city = item.city || "";
+        const key = JSON.stringify([item.country, state, city]);
+        const location = locations.get(key) || {
+          country: item.country, region: item.region || "Inconnue", state, city,
+          count: 0, addresses: 0, lat: 0, lon: 0, points: 0
+        };
+        location.count += 1;
+        location.addresses += Number(item.host_count || 1);
+        location.lat += lat;
+        location.lon += lon;
+        location.points += 1;
+        locations.set(key, location);
+      }
+
+      countryMapData = [...countries.values()].map(country => ({
+        ...country, lat: country.lat / country.points, lon: country.lon / country.points
+      }));
+      locationMapData = [...locations.values()].map(location => ({
+        ...location, lat: location.lat / location.points, lon: location.lon / location.points
+      }));
+    }
+
+    function countPinIcon(count) {
+      const size = Math.min(48, Math.max(26, 22 + Math.sqrt(count) * 3));
+      return L.divIcon({
+        className: "",
+        html: `<div class="count-pin" style="width:${size}px;height:${size}px;">${count}</div>`,
+        iconSize: [size, size],
+        iconAnchor: [size / 2, size / 2],
+      });
+    }
+
+    function createLocationPopup(location) {
+      const popup = document.createElement("div");
+      const heading = document.createElement("strong");
+      heading.textContent = `${location.country} / ${location.state}${location.city ? ` — ${location.city}` : ""}`;
+      const hits = document.createElement("div");
+      hits.textContent = `${location.count} hits (${location.addresses} IP couvertes)`;
+      popup.append(heading, hits);
+      return popup;
+    }
+
+    function zoomToCountry(country) {
+      const points = (currentData.items || [])
+        .filter(item => item.country === country && Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lon)) && !(Number(item.lat) === 0 && Number(item.lon) === 0))
+        .map(item => [Number(item.lat), Number(item.lon)]);
+      if (!points.length) return;
+      const bounds = L.latLngBounds(points);
+      const zoom = Math.max(LOCATION_ZOOM, Math.min(5, map.getBoundsZoom(bounds, false, L.point(40, 40))));
+      map.setView(bounds.getCenter(), zoom);
+    }
+
+    function zoomSelectedCountry() {
+      if (!selectedCountry) return;
+      zoomToCountry(selectedCountry);
+      document.getElementById("map").scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    function renderMapMarkers() {
+      layer.clearLayers();
+      if (map.getZoom() < LOCATION_ZOOM) {
+        for (const country of countryMapData) {
+          const popup = document.createElement("div");
+          const heading = document.createElement("strong");
+          heading.textContent = `${country.country} — ${country.count} hits`;
+          const count = document.createElement("div");
+          count.textContent = `${country.addresses} IP couvertes`;
+          popup.append(heading, count);
+          L.marker([country.lat, country.lon], { icon: countPinIcon(country.count) })
+            .on("click", () => {
+              selectCountry(country.country, false);
+              zoomToCountry(country.country);
+            })
+            .bindPopup(popup)
+            .addTo(layer);
+        }
+        return;
+      }
+
+      const bounds = map.getBounds().pad(0.1);
+      for (const location of locationMapData) {
+        if (!bounds.contains([location.lat, location.lon])) continue;
+        L.marker([location.lat, location.lon], { icon: countPinIcon(location.count) })
+          .bindPopup(createLocationPopup(location))
+          .addTo(layer);
+      }
+    }
+
     async function loadMap(refresh, retryUnknown = false) {
       const params = new URLSearchParams({ _t: String(Date.now()) });
       if (refresh) params.set("refresh", "1");
@@ -456,50 +572,15 @@ function setSort(key) {
       if (selectedCountry && !(data.by_country || []).some(row => row.country === selectedCountry)) {
         selectedCountry = "";
       }
-      layer.clearLayers();
-      const countries = new Map();
-      for (const item of data.items || []) {
-        if (item.lat === 0 && item.lon === 0) continue;
-        const country = countries.get(item.country) || {
-          country: item.country, count: 0, addresses: 0, lat: 0, lon: 0, locations: 0
-        };
-        country.count += 1;
-        country.addresses += Number(item.host_count || 1);
-        country.lat += Number(item.lat || 0);
-        country.lon += Number(item.lon || 0);
-        country.locations += 1;
-        countries.set(item.country, country);
-      }
-      for (const m of countries.values()) {
-        m.lat /= m.locations;
-        m.lon /= m.locations;
-        const size = Math.min(48, Math.max(26, 22 + Math.sqrt(m.count) * 3));
-        const icon = L.divIcon({
-          className: "",
-          html: `<div class="count-pin" style="width:${size}px;height:${size}px;">${m.count}</div>`,
-          iconSize: [size, size],
-          iconAnchor: [size / 2, size / 2],
-        });
-        const popup = document.createElement("div");
-        const heading = document.createElement("strong");
-        heading.textContent = `${m.country} — ${m.count} hits`;
-        const count = document.createElement("div");
-        count.textContent = `${m.addresses} IP couvertes`;
-        const button = document.createElement("button");
-        button.className = "mini";
-        button.textContent = "Voir le detail par region / ville";
-        button.addEventListener("click", () => selectCountry(m.country));
-        popup.append(heading, count, button);
-        L.marker([m.lat, m.lon], { icon })
-          .on("click", () => selectCountry(m.country))
-          .bindPopup(popup)
-          .addTo(layer);
-      }
+      buildMapMarkerData(data.items || []);
+      renderMapMarkers();
       populateCountrySelect(data.by_country);
       renderSummaries(data);
       renderCountryDetails();
       renderItems();
     }
+
+    map.on("moveend", renderMapMarkers);
 
     
     let statsBucket = "1h";
