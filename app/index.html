@@ -1,0 +1,496 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>perm_ban_v4 Map</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <style>
+    :root { --bg:#f4f6f9; --card:#ffffff; --border:#dce3ec; --ink:#0f172a; --muted:#64748b; --accent:#2563eb; }
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 20px; background: var(--bg); color: var(--ink); }
+    .wrap { max-width: 1380px; margin: 0 auto; }
+    .header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 14px; }
+    .header h2 { margin: 0; font-size: 20px; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    button, select, input { padding: 7px 11px; border: 1px solid var(--border); background: var(--card); color: var(--ink); border-radius: 8px; font-size: 13px; }
+    button { cursor: pointer; }
+    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+    button.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+    button.mini { padding: 4px 8px; font-size: 12px; }
+    .pill { background: var(--card); border: 1px solid var(--border); padding: 6px 10px; border-radius: 999px; font-size: 12px; color: var(--muted); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin-top: 12px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px; box-shadow: 0 1px 2px rgba(15,23,42,.04); }
+    .card h3 { margin: 0 0 8px; font-size: 14px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+    details.admin { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px; margin-bottom: 12px; }
+    details.admin summary { cursor: pointer; font-weight: 600; font-size: 14px; color: var(--ink); list-style: none; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    details.admin .admin-body { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    #map { height: 440px; border-radius: 12px; border: 1px solid var(--border); overflow: hidden; }
+    .count-pin { display: flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; font-size: 11px; border: 2px solid #fff; box-shadow: 0 2px 6px rgba(15,23,42,.35); }
+    .table-wrap { overflow-x: auto; max-height: 520px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 7px 9px; text-align: left; font-size: 13px; vertical-align: top; }
+    th { background: #f8fafc; position: sticky; top: 0; z-index: 1; }
+    .actions { display: flex; gap: 6px; white-space: nowrap; }
+    .drawer { position: fixed; right: 18px; bottom: 18px; width: min(680px, calc(100vw - 36px)); max-height: 70vh; background: #0b1220; color: #e2e8f0; border-radius: 12px; padding: 14px; box-shadow: 0 16px 40px rgba(0,0,0,.35); display: none; flex-direction: column; z-index: 9999; }
+    .drawer.open { display: flex; }
+    .drawer-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .drawer pre { margin: 0; overflow: auto; font-size: 12px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
+
+    .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 12px; margin-top: 10px; }
+    .chart-box { position: relative; height: 240px; }
+    .alert-bar { display: none; margin-top: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid #fecaca; background: #fef2f2; color: #991b1b; font-size: 13px; font-weight: 600; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+    .badge.day { background: #fef3c7; color: #92400e; }
+    .badge.night { background: #e0e7ff; color: #3730a3; }
+    .badge.mixed { background: #e2e8f0; color: #334155; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="header">
+      <h2>Provenance IP — perm_ban_v4.nft</h2>
+      <div class="toolbar">
+        <input id="searchInput" type="text" placeholder="Rechercher IP ou CIDR (ex. 1.49.95.223 ou /24)" onkeydown="if(event.key==='Enter') searchTarget()">
+        <button class="primary" onclick="searchTarget()">Rechercher</button>
+        <button onclick="clearSearch()">Effacer</button>
+        <span class="pill" id="summary">Chargement...</span>
+      </div>
+    </div>
+
+    <details class="admin">
+      <summary>
+        <span>Administration (RDAP &amp; Cache)</span>
+        <span class="pill" id="scanStatus">Scan: inactif</span>
+      </summary>
+      <div class="admin-body">
+        <button class="primary" onclick="loadMap(false, false)">Charger (cache)</button>
+        <button onclick="loadMap(true, false)">Rafraichir RDAP</button>
+        <button onclick="loadMap(false, true)">Relancer Inconnues/Timeout</button>
+        <span class="pill" id="cacheMeta">-</span>
+      </div>
+    </details>
+
+    <div id="map"></div>
+
+    <div class="grid">
+      <div class="card">
+        <h3>Somme par pays</h3>
+        <div class="table-wrap" style="max-height:260px;">
+          <table>
+            <thead><tr><th>Pays</th><th>Region</th><th>Entrees</th><th>IP couvertes</th></tr></thead>
+            <tbody id="byCountry"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Somme par region</h3>
+        <div class="table-wrap" style="max-height:260px;">
+          <table>
+            <thead><tr><th>Region</th><th>Entrees</th><th>IP couvertes</th></tr></thead>
+            <tbody id="byRegion"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+
+    <div class="card" style="margin-top: 12px;" id="statsSection">
+      <div class="toolbar" style="justify-content: space-between;">
+        <div class="toolbar">
+          <h3 style="margin: 0;">Statistiques &amp; Tendances</h3>
+          <span class="pill" id="statsTz">Fuseau: Europe/Paris</span>
+        </div>
+        <div class="toolbar">
+          <button class="mini active" id="bucket-1h" onclick="setBucket('1h')">1 H</button>
+          <button class="mini" id="bucket-6h" onclick="setBucket('6h')">6 H</button>
+          <button class="mini" id="bucket-24h" onclick="setBucket('24h')">24 H</button>
+          <button class="mini" id="bucket-7d" onclick="setBucket('7d')">7 J</button>
+          <button class="mini" onclick="loadStats()">Actualiser</button>
+        </div>
+      </div>
+
+      <div id="burstAlerts" class="alert-bar"></div>
+
+      <div class="stats-grid">
+        <div class="card">
+          <h3>Tendance IP bannies</h3>
+          <div class="chart-box"><canvas id="chartTrend"></canvas></div>
+        </div>
+        <div class="card">
+          <h3>Activite par heure locale (Jour 08h-20h vs Nuit)</h3>
+          <div class="chart-box"><canvas id="chartHourly"></canvas></div>
+        </div>
+        <div class="card">
+          <h3>Tendances par pays / jour</h3>
+          <div class="chart-box"><canvas id="chartDaily"></canvas></div>
+        </div>
+        <div class="card">
+          <h3>Profil Jour / Nuit par pays</h3>
+          <div class="table-wrap" style="max-height:240px;">
+            <table>
+              <thead><tr><th>Pays</th><th>Jour</th><th>Nuit</th><th>% Nuit</th><th>Profil</th></tr></thead>
+              <tbody id="dayNightBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top: 12px;">
+      <div class="toolbar" style="justify-content: space-between; margin-bottom: 8px;">
+        <div class="toolbar">
+          <strong>Detail des entrees</strong>
+          <select id="countryFilter" onchange="renderItems()">
+            <option value="">Tous les pays</option>
+          </select>
+          <button id="sort-country" onclick="setSort('country')">Tri: Pays</button>
+          <button id="sort-cidr" onclick="setSort('cidr')">Tri: CIDR</button>
+          <button id="sort-region" onclick="setSort('region')">Tri: Region</button>
+          <button id="sort-age" onclick="setSort('age')">Tri: Plus vieux</button>
+        </div>
+        <span class="pill" id="shownCount"></span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>CIDR</th><th>Pays</th><th>Etat/Region</th><th>Adresse RDAP</th><th>Organisation</th><th>Vu le</th><th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="drawer" id="drawer">
+    <div class="drawer-head">
+      <strong id="drawerTitle">Sortie</strong>
+      <button class="mini" onclick="document.getElementById('drawer').classList.remove('open')">Fermer</button>
+    </div>
+    <pre id="drawerBody"></pre>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const map = L.map("map").setView([25, 10], 2);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18 }).addTo(map);
+    const layer = L.layerGroup().addTo(map);
+    let focusMarker = null;
+
+    let currentData = { items: [], by_country: [], by_region: [], markers: [] };
+    let sortKey = "country";
+    let sortDir = 1;
+    let searchQuery = "";
+
+    function ipTuple(cidr) {
+      const [ip, prefix = "32"] = String(cidr).split("/");
+      return ip.split(".").map(Number).concat(Number(prefix));
+    }
+
+    function ipToInt(ip) {
+      return ip.split(".").reduce((acc, oct) => (acc << 8) + Number(oct), 0) >>> 0;
+    }
+
+        function ipv4ToInt(ipStr) {
+      const m = String(ipStr || "").trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+      if (!m) return null;
+      const octets = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+      if (octets.some(o => o < 0 || o > 255)) return null;
+      return (((octets[0] * 256 + octets[1]) * 256 + octets[2]) * 256 + octets[3]) >>> 0;
+    }
+
+    function cidrContains(cidrStr, ipInt) {
+      if (ipInt === null || !cidrStr) return false;
+      const parts = String(cidrStr).trim().split("/");
+      const netInt = ipv4ToInt(parts[0]);
+      if (netInt === null) return false;
+      const prefix = parts.length === 2 ? Number(parts[1]) : 32;
+      if (!Number.isInteger(prefix) || prefix < 0 || prefix > 32) return false;
+      if (prefix === 0) return true;
+      const mask = (0xffffffff << (32 - prefix)) >>> 0;
+      return (netInt & mask) === (ipInt & mask);
+    }
+
+    function matchesSearch(item, q) {
+      if (!q) return true;
+      const needle = q.trim().toLowerCase();
+      const cidr = String(item.cidr || item.ip || "").toLowerCase();
+      if (cidr.includes(needle) || String(item.org || "").toLowerCase().includes(needle)) return true;
+      const ipInt = ipv4ToInt(needle);
+      if (ipInt !== null && (cidrContains(item.cidr, ipInt) || cidrContains(item.ip, ipInt))) return true;
+      const m = needle.match(/^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/);
+      if (m) {
+        const prefix = Number(m[2]);
+        const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+        const qNet = ipToInt(m[1]) & mask;
+        const [iIp, iPref = "32"] = String(item.cidr || item.ip).split("/");
+        const iMask = Number(iPref) === 0 ? 0 : (0xffffffff << (32 - Number(iPref))) >>> 0;
+        return (ipToInt(iIp) & mask) === qNet || (qNet & iMask) === (ipToInt(iIp) & iMask);
+      }
+      return false;
+    }
+
+    function searchTarget() {
+      searchQuery = document.getElementById("searchInput").value.trim();
+      renderItems();
+      if (focusMarker) { map.removeLayer(focusMarker); focusMarker = null; }
+      if (!searchQuery) return;
+      const hit = (currentData.items || []).find(i => matchesSearch(i, searchQuery) && (i.lat || i.lon));
+      if (hit) {
+        map.setView([hit.lat, hit.lon], 6);
+        focusMarker = L.circleMarker([hit.lat, hit.lon], { radius: 12, color: "#dc2626", weight: 3, fillOpacity: 0.25 })
+          .bindPopup(`<b>${hit.cidr}</b> — ${hit.country} / ${hit.state}<br>${hit.org || ""}`)
+          .addTo(map)
+          .openPopup();
+      }
+    }
+
+    function clearSearch() {
+      searchQuery = "";
+      document.getElementById("searchInput").value = "";
+      if (focusMarker) { map.removeLayer(focusMarker); focusMarker = null; }
+      renderItems();
+    }
+
+    
+    function formatSeen(ts) {
+      const n = Number(ts || 0);
+      if (!n) return "date inconnue";
+      const ms = n > 1e12 ? n : n * 1000;
+      return new Intl.DateTimeFormat("fr-FR", {
+        timeZone: "Europe/Paris",
+        dateStyle: "short",
+        timeStyle: "short"
+      }).format(new Date(ms));
+    }
+    
+function setSort(key) {
+      if (sortKey === key) sortDir *= -1;
+      else { sortKey = key; sortDir = 1; }
+      const ageBtn = document.getElementById('sort-age');
+      if (ageBtn) ageBtn.textContent = (sortKey === 'age' && sortDir === -1) ? 'Tri: Plus recent' : 'Tri: Plus vieux';
+      document.querySelectorAll('[id^="sort-"]').forEach(b => b.classList.remove("active"));
+      document.getElementById("sort-" + key).classList.add("active");
+      renderItems();
+    }
+
+    function populateCountrySelect(byCountry) {
+      const sel = document.getElementById("countryFilter");
+      const prev = sel.value;
+      const opts = ['<option value="">Tous les pays</option>'].concat(
+        (byCountry || []).map(r => `<option value="${r.country}">${r.country} (${r.count})</option>`)
+      );
+      sel.innerHTML = opts.join("");
+      if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+    }
+
+    function renderSummaries(data) {
+      document.getElementById("byCountry").innerHTML = (data.by_country || []).map(r =>
+        `<tr><td>${r.country}</td><td>${r.region || ""}</td><td>${r.count}</td><td>${r.addresses ?? r.count}</td></tr>`
+      ).join("");
+      document.getElementById("byRegion").innerHTML = (data.by_region || []).map(r =>
+        `<tr><td>${r.region || ""}</td><td>${r.count}</td><td>${r.addresses ?? r.count}</td></tr>`
+      ).join("");
+    }
+
+    function renderItems() {
+      const ccFilter = document.getElementById("countryFilter").value;
+      const items = (currentData.items || []).filter(i => (!ccFilter || i.country === ccFilter) && matchesSearch(i, searchQuery));
+      items.sort((a, b) => {
+        let cmp = 0;
+        if (sortKey === "cidr") {
+          const ta = ipTuple(a.cidr || a.ip), tb = ipTuple(b.cidr || b.ip);
+          for (let i = 0; i < 5; i++) if (ta[i] !== tb[i]) { cmp = ta[i] - tb[i]; break; }
+        } else if (sortKey === "age") {
+          cmp = (Number(a.first_seen || 0) - Number(b.first_seen || 0));
+          if (cmp === 0) cmp = String(a.cidr || a.ip).localeCompare(String(b.cidr || b.ip));
+        } else {
+          cmp = String(a[sortKey] || "").localeCompare(String(b[sortKey] || ""), "fr");
+          if (cmp === 0) cmp = String(a.cidr || a.ip).localeCompare(String(b.cidr || b.ip));
+        }
+        return cmp * sortDir;
+      });
+      document.getElementById("shownCount").textContent = `${items.length} / ${(currentData.items || []).length} entrees`;
+      document.getElementById("rows").innerHTML = items.map(i => {
+        const target = encodeURIComponent(i.cidr || i.ip);
+        return `<tr>
+          <td>${i.cidr || i.ip}</td>
+          <td>${i.country || "XX"}</td>
+          <td>${i.state || "N/A"}</td>
+          <td>${i.address || "-"}</td>
+          <td>${i.org || ""}</td>
+          <td title="${i.first_seen || 0}">${formatSeen(i.first_seen)}</td>
+          <td class="actions">
+            <button class="mini" onclick="runDiag('rdap','${target}')">RDAP</button>
+            <button class="mini" onclick="runDiag('mtr','${target}')">MTR</button>
+          </td>
+        </tr>`;
+      }).join("");
+    }
+
+    async function runDiag(tool, encodedTarget) {
+      const drawer = document.getElementById("drawer");
+      const title = document.getElementById("drawerTitle");
+      const body = document.getElementById("drawerBody");
+      if (!drawer || !title || !body) return;
+      drawer.classList.add("open");
+      const label = tool === "mtr" ? "MTR" : "RDAP";
+      title.textContent = `${label} — ${decodeURIComponent(encodedTarget)} (en cours...)`;
+      body.textContent = "Execution dans le conteneur...";
+      const endpoint = tool === "mtr" ? "/api/mtr" : "/api/rdap";
+      try {
+        const res = await fetch(`${endpoint}?target=${encodedTarget}`, { cache: "no-store" });
+        const data = await res.json();
+        title.textContent = `${label} — ${data.target || decodeURIComponent(encodedTarget)} (rc=${data.rc ?? "?"})`;
+        if (tool !== "mtr" && data.rdap && typeof data.rdap === "object") {
+          const r = data.rdap;
+          const meta = [
+            `Org      : ${r.org || "-"}`,
+            `Handle   : ${r.handle || "-"}`,
+            `Pays     : ${r.country || "-"}`,
+            `Plage    : ${r.range || "-"}`,
+            `CIDRs    : ${(r.cidrs || []).join(", ") || "-"}`,
+            `Abuse    : ${r.abuse_email || "-"}`,
+            `RDAP URL : ${r.rdap_url || "-"}`,
+          ].join("\n");
+          body.textContent = `${meta}\n\n${data.output || ""}`.trim();
+        } else {
+          body.textContent = data.output || data.error || "(vide)";
+        }
+      } catch (err) {
+        title.textContent = `${label} — ${decodeURIComponent(encodedTarget)} (erreur)`;
+        body.textContent = String(err);
+      }
+    }
+
+    async function loadMap(refresh, retryUnknown = false) {
+      const params = new URLSearchParams({ _t: String(Date.now()) });
+      if (refresh) params.set("refresh", "1");
+      if (retryUnknown) params.set("retry_unknown", "1");
+      const res = await fetch("/api/map.json?" + params.toString(), { cache: "no-store" });
+      const data = await res.json();
+      currentData = data;
+      document.getElementById("summary").textContent =
+        `Entrees: ${data.total_ips} | IP couvertes: ${data.total_addresses}`;
+      document.getElementById("cacheMeta").textContent =
+        `Cache: ${data.cached_ips}/${data.total_ips} | Source: ${data.source || ""}`;
+      const scan = data.scan || {};
+      document.getElementById("scanStatus").textContent = scan.running
+        ? `Scan: ${scan.done}/${scan.total} (${scan.current_ip || ""})`
+        : "Scan: inactif";
+
+      layer.clearLayers();
+      for (const m of (data.markers || [])) {
+        if (m.lat === 0 && m.lon === 0) continue;
+        const size = Math.min(44, Math.max(24, 18 + Math.sqrt(m.count) * 3));
+        const icon = L.divIcon({
+          className: "",
+          html: `<div class="count-pin" style="width:${size}px;height:${size}px;">${m.count}</div>`,
+          iconSize: [size, size],
+          iconAnchor: [size / 2, size / 2],
+        });
+        L.marker([m.lat, m.lon], { icon })
+          .bindPopup(`<b>${m.country} / ${m.state || "N/A"}</b> (${m.region})<br>${m.count} entrees (${m.addresses} IP)<br>${m.address || ""}<br>${(m.orgs || [m.org]).join(", ")}`)
+          .addTo(layer);
+      }
+      populateCountrySelect(data.by_country);
+      renderSummaries(data);
+      renderItems();
+    }
+
+    
+    let statsBucket = "1h";
+    let chartTrend = null, chartHourly = null, chartDaily = null;
+
+    function setBucket(b) {
+      statsBucket = b;
+      document.querySelectorAll('[id^="bucket-"]').forEach(el => el.classList.remove("active"));
+      document.getElementById("bucket-" + b).classList.add("active");
+      loadStats();
+    }
+
+    async function loadStats() {
+      const res = await fetch(`/api/stats.json?bucket=${encodeURIComponent(statsBucket)}&_t=${Date.now()}`, { cache: "no-store" });
+      const data = await res.json();
+      document.getElementById("statsTz").textContent = `Fuseau: ${data.tz} | Evenements: ${data.events_count}`;
+
+      const alertEl = document.getElementById("burstAlerts");
+      if ((data.burst_alerts || []).length > 0) {
+        alertEl.style.display = "block";
+        alertEl.textContent = "Alerte scan / rafale (derniere heure) : " +
+          data.burst_alerts.map(a => `${a.country} (+${a.new_last_1h} IP, ${a.severity})`).join(" | ");
+      } else {
+        alertEl.style.display = "none";
+      }
+
+      // 1) Tendance IP bannies
+      const tLabels = (data.trend || []).map(x => x.label);
+      const tTotals = (data.trend || []).map(x => x.total_ips);
+      const tNews = (data.trend || []).map(x => x.new_ips);
+      if (chartTrend) chartTrend.destroy();
+      chartTrend = new Chart(document.getElementById("chartTrend"), {
+        type: "line",
+        data: {
+          labels: tLabels,
+          datasets: [
+            { label: "Total bannies", data: tTotals, borderColor: "#2563eb", backgroundColor: "rgba(37,99,235,0.12)", fill: true, tension: 0.25 },
+            { label: "Nouvelles IP", data: tNews, type: "bar", backgroundColor: "rgba(220,38,38,0.55)", yAxisID: "y1" },
+          ],
+        },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          scales: {
+            y: { beginAtZero: false, title: { display: true, text: "Total" } },
+            y1: { beginAtZero: true, position: "right", grid: { drawOnChartArea: false }, title: { display: true, text: "Nouvelles" } },
+          },
+        },
+      });
+
+      // 2) Activite par heure locale (00h..23h)
+      const hLabels = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0") + "h");
+      const hColors = hLabels.map((_, i) => (i >= 8 && i < 20) ? "rgba(245,158,11,0.75)" : "rgba(79,70,229,0.75)");
+      if (chartHourly) chartHourly.destroy();
+      chartHourly = new Chart(document.getElementById("chartHourly"), {
+        type: "bar",
+        data: {
+          labels: hLabels,
+          datasets: [{ label: "Nouvelles IP / heure", data: data.hourly_total || [], backgroundColor: hColors }],
+        },
+        options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true } } },
+      });
+
+      // 3) Tendances par pays / jour
+      const palette = ["#2563eb", "#dc2626", "#16a34a", "#f59e0b", "#7c3aed", "#0891b2", "#db2777", "#64748b"];
+      const daily = data.daily_series || { days: [], countries: {} };
+      const dDatasets = Object.entries(daily.countries || {}).map(([cc, arr], idx) => ({
+        label: cc, data: arr, borderColor: palette[idx % palette.length], backgroundColor: palette[idx % palette.length], tension: 0.25, fill: false,
+      }));
+      if (chartDaily) chartDaily.destroy();
+      chartDaily = new Chart(document.getElementById("chartDaily"), {
+        type: "line",
+        data: { labels: daily.days || [], datasets: dDatasets },
+        options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true } } },
+      });
+
+      // 4) Tableau Jour / Nuit par pays
+      const dn = data.day_night || [];
+      const tbody = document.getElementById("dayNightBody");
+      if (dn.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" style="color:#64748b;">Collecte en cours... les prochaines nouvelles IP bannies apparaitront ici.</td></tr>';
+      } else {
+        tbody.innerHTML = dn.map(r => {
+          const cls = r.profile === "Jour" ? "day" : (r.profile === "Nuit" ? "night" : "mixed");
+          return `<tr><td><b>${r.country}</b></td><td>${r.day}</td><td>${r.night}</td><td>${r.night_pct}%</td><td><span class="badge ${cls}">${r.profile}</span></td></tr>`;
+        }).join("");
+      }
+    }
+
+    document.getElementById("sort-country").classList.add("active");
+    loadMap(false, false);
+    loadStats();
+    setInterval(loadStats, 60000);
+  </script>
+</body>
+</html>
