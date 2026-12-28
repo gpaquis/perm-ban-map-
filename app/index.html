@@ -163,6 +163,8 @@
           <select id="countryFilter" onchange="selectCountry(this.value)">
             <option value="">Tous les pays</option>
           </select>
+          <span class="pill" id="locationFilterLabel" hidden></span>
+          <button class="mini" id="clearLocationFilter" onclick="clearLocationSelection()" hidden>Voir tous les hits du pays</button>
           <button id="sort-country" onclick="setSort('country')">Tri: Pays</button>
           <button id="sort-cidr" onclick="setSort('cidr')">Tri: CIDR</button>
           <button id="sort-region" onclick="setSort('region')">Tri: Region</button>
@@ -203,6 +205,7 @@
     let sortDir = 1;
     let searchQuery = "";
     let selectedCountry = "";
+    let selectedLocation = null;
     let countryMapData = [];
     let locationMapData = [];
     const LOCATION_ZOOM = 4;
@@ -317,6 +320,7 @@ function setSort(key) {
 
     function selectCountry(country, scrollToDetails = true) {
       selectedCountry = country || "";
+      selectedLocation = null;
       document.getElementById("countryFilter").value = selectedCountry;
       renderCountryDetails();
       renderItems();
@@ -324,6 +328,27 @@ function setSort(key) {
       if (selectedCountry && scrollToDetails) {
         document.getElementById("countryDetails").scrollIntoView({ behavior: "smooth", block: "start" });
       }
+    }
+
+    function selectMapLocation(location) {
+      selectedCountry = location.country;
+      selectedLocation = {
+        state: location.state || "N/A",
+        city: location.city || "",
+        count: location.count
+      };
+      document.getElementById("countryFilter").value = selectedCountry;
+      renderCountryDetails();
+      renderItems();
+      renderSummaries(currentData);
+      document.getElementById("rows").closest(".card").scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    function clearLocationSelection() {
+      selectedLocation = null;
+      renderCountryDetails();
+      renderItems();
+      renderSummaries(currentData);
     }
 
     function clearCountrySelection() {
@@ -354,8 +379,9 @@ function setSort(key) {
       const rows = [...groups.values()].sort((a, b) =>
         b.count - a.count || a.state.localeCompare(b.state, "fr") || a.city.localeCompare(b.city, "fr")
       );
-      document.getElementById("countryDetailsTitle").textContent =
-        `${selectedCountry} — ${country ? country.count : rows.reduce((sum, row) => sum + row.count, 0)} hits`;
+      document.getElementById("countryDetailsTitle").textContent = selectedLocation
+        ? `${selectedCountry} / ${selectedLocation.city || selectedLocation.state} — ${selectedLocation.count} hits`
+        : `${selectedCountry} — ${country ? country.count : rows.reduce((sum, row) => sum + row.count, 0)} hits`;
       body.innerHTML = rows.length ? rows.map(row =>
         `<tr><td>${escapeHtml(row.region)}</td><td>${escapeHtml(row.state)}</td><td>${escapeHtml(row.city)}</td><td>${row.count}</td><td>${row.addresses}</td></tr>`
       ).join("") : '<tr><td colspan="5">Aucun detail de localisation disponible.</td></tr>';
@@ -378,7 +404,12 @@ function setSort(key) {
 
     function renderItems() {
       const ccFilter = document.getElementById("countryFilter").value;
-      const items = (currentData.items || []).filter(i => (!ccFilter || i.country === ccFilter) && matchesSearch(i, searchQuery));
+      const items = (currentData.items || []).filter(i =>
+        (!ccFilter || i.country === ccFilter) &&
+        (!selectedLocation ||
+          ((i.state || "N/A") === selectedLocation.state && (i.city || "") === selectedLocation.city)) &&
+        matchesSearch(i, searchQuery)
+      );
       items.sort((a, b) => {
         let cmp = 0;
         if (sortKey === "cidr") {
@@ -394,6 +425,12 @@ function setSort(key) {
         return cmp * sortDir;
       });
       document.getElementById("shownCount").textContent = `${items.length} / ${(currentData.items || []).length} entrees`;
+      const locationLabel = document.getElementById("locationFilterLabel");
+      locationLabel.textContent = selectedLocation
+        ? `Lieu: ${selectedLocation.city || selectedLocation.state}, ${selectedCountry}`
+        : "";
+      locationLabel.hidden = !selectedLocation;
+      document.getElementById("clearLocationFilter").hidden = !selectedLocation;
       document.getElementById("rows").innerHTML = items.map(i => {
         const target = encodeURIComponent(i.cidr || i.ip);
         return `<tr>
@@ -548,6 +585,7 @@ function setSort(key) {
       for (const location of locationMapData) {
         if (!bounds.contains([location.lat, location.lon])) continue;
         L.marker([location.lat, location.lon], { icon: countPinIcon(location.count) })
+          .on("click", () => selectMapLocation(location))
           .bindPopup(createLocationPopup(location))
           .addTo(layer);
       }
@@ -571,6 +609,14 @@ function setSort(key) {
 
       if (selectedCountry && !(data.by_country || []).some(row => row.country === selectedCountry)) {
         selectedCountry = "";
+        selectedLocation = null;
+      }
+      if (selectedLocation && !(data.items || []).some(item =>
+        item.country === selectedCountry &&
+        (item.state || "N/A") === selectedLocation.state &&
+        (item.city || "") === selectedLocation.city
+      )) {
+        selectedLocation = null;
       }
       buildMapMarkerData(data.items || []);
       renderMapMarkers();
